@@ -1,5 +1,5 @@
-import { getRooms, saveRooms } from '@/utils/storage'
-import { getDaysRemaining } from '@/utils/helpers'
+import { getRooms, saveRooms, getRenewalNotices, clearRenewalNoticeForRoom } from '@/utils/storage'
+import { getDaysRemaining, formatDate } from '@/utils/helpers'
 
 export function useExpire() {
   function checkAndCleanExpiredRooms(): number {
@@ -30,9 +30,31 @@ export function useExpire() {
     return null
   }
 
+  function shouldShowRenewal(expiresAt: string): boolean {
+    const days = getDaysRemaining(expiresAt)
+    return days > 0 && days <= 3
+  }
+
+  function getRenewalMessage(roomId: string): { roomName: string; newExpiry: string } | null {
+    const notices = getRenewalNotices()
+    const notice = notices.find(n => n.roomId === roomId)
+    if (!notice) return null
+    return {
+      roomName: notice.roomName,
+      newExpiry: formatDate(notice.newExpiresAt)
+    }
+  }
+
+  function dismissRenewalMessage(roomId: string): void {
+    clearRenewalNoticeForRoom(roomId)
+  }
+
   return {
     checkAndCleanExpiredRooms,
     isRoomExpired,
-    getExpirationWarning
+    getExpirationWarning,
+    shouldShowRenewal,
+    getRenewalMessage,
+    dismissRenewalMessage
   }
 }

@@ -2,10 +2,11 @@ import { ref, computed, onMounted } from 'vue'
 import type { Room, Topic, Member, TopicType } from '@/types'
 import { TOPIC_COLORS } from '@/types'
 import { 
-  getRooms, getRoomById, getRoomByCode, saveRoom, deleteRoom 
+  getRooms, getRoomById, getRoomByCode, saveRoom, deleteRoom,
+  getCurrentUserId, setCurrentUserId, addRenewalNotice
 } from '@/utils/storage'
 import { 
-  generateId, generateRoomCode, addDays, getRandomItem, shuffleArray 
+  generateId, generateRoomCode, addDays, getRandomItem, shuffleArray, formatDate
 } from '@/utils/helpers'
 import { AVATAR_EMOJIS } from '@/types'
 
@@ -14,6 +15,16 @@ export function useRoom() {
   const currentRoom = ref<Room | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
+  const renewalSuccess = ref(false)
+  const renewalInfo = ref<{ roomName: string; newExpiry: string } | null>(null)
+
+  const currentUserId = ref<string | null>(getCurrentUserId())
+
+  const isCurrentUserHost = computed(() => {
+    if (!currentRoom.value || !currentUserId.value) return false
+    const member = currentRoom.value.members.find(m => m.id === currentUserId.value)
+    return member?.isHost ?? false
+  })
 
   const loadRooms = () => {
     rooms.value = getRooms()
@@ -23,6 +34,14 @@ export function useRoom() {
     const now = new Date()
     const expiresAt = addDays(now, 7)
     
+    const hostMember: Member = {
+      id: generateId(),
+      roomId: '',
+      name: hostName,
+      avatar: getRandomItem(AVATAR_EMOJIS),
+      isHost: true
+    }
+
     const room: Room = {
       id: generateId(),
       name,
@@ -31,21 +50,15 @@ export function useRoom() {
       expiresAt: expiresAt.toISOString(),
       status: 'preparing',
       currentTurn: 0,
-      members: [
-        {
-          id: generateId(),
-          roomId: '',
-          name: hostName,
-          avatar: getRandomItem(AVATAR_EMOJIS),
-          isHost: true
-        }
-      ],
+      members: [hostMember],
       topics: [],
       shuffledTopics: []
     }
     
     room.members.forEach(m => m.roomId = room.id)
     saveRoom(room)
+    setCurrentUserId(hostMember.id)
+    currentUserId.value = hostMember.id
     loadRooms()
     return room
   }
@@ -57,22 +70,21 @@ export function useRoom() {
       return null
     }
     
-    const existingMember = room.members.find(m => m.name === memberName)
-    if (existingMember) {
-      currentRoom.value = room
-      return room
+    let member = room.members.find(m => m.name === memberName)
+    if (!member) {
+      member = {
+        id: generateId(),
+        roomId: room.id,
+        name: memberName,
+        avatar: getRandomItem(AVATAR_EMOJIS),
+        isHost: false
+      }
+      room.members.push(member)
+      saveRoom(room)
     }
     
-    const newMember: Member = {
-      id: generateId(),
-      roomId: room.id,
-      name: memberName,
-      avatar: getRandomItem(AVATAR_EMOJIS),
-      isHost: false
-    }
-    
-    room.members.push(newMember)
-    saveRoom(room)
+    setCurrentUserId(member.id)
+    currentUserId.value = member.id
     loadRooms()
     currentRoom.value = room
     return room
@@ -198,6 +210,48 @@ export function useRoom() {
     return true
   }
 
+  const renewRoom = (roomId: string): boolean => {
+    const room = getRoomById(roomId)
+    if (!room) return false
+
+    const now = new Date()
+    const currentExpiry = new Date(room.expiresAt)
+    const newBaseDate = currentExpiry > now ? currentExpiry : now
+    const newExpiresAt = addDays(newBaseDate, 7)
+    
+    room.expiresAt = newExpiresAt.toISOString()
+    saveRoom(room)
+    
+    addRenewalNotice({
+      roomId: room.id,
+      roomName: room.name,
+      newExpiresAt: room.expiresAt,
+      timestamp: new Date().toISOString()
+    })
+    
+    renewalInfo.value = {
+      roomName: room.name,
+      newExpiry: formatDate(room.expiresAt)
+    }
+    renewalSuccess.value = true
+    setTimeout(() => {
+      renewalSuccess.value = false
+    }, 3000)
+    
+    if (currentRoom.value?.id === roomId) {
+      currentRoom.value = room
+    }
+    loadRooms()
+    
+    return true
+  }
+
+  const isHostOfRoom = (room: Room): boolean => {
+    if (!currentUserId.value) return false
+    const member = room.members.find(m => m.id === currentUserId.value)
+    return member?.isHost ?? false
+  }
+
   const activeRooms = computed(() => 
     rooms.value.filter(r => r.status !== 'ended')
   )
@@ -211,6 +265,10 @@ export function useRoom() {
     currentRoom,
     loading,
     error,
+    renewalSuccess,
+    renewalInfo,
+    currentUserId,
+    isCurrentUserHost,
     activeRooms,
     loadRooms,
     createRoom,
@@ -222,5 +280,7 @@ export function useRoom() {
     endGame,
     resetGame,
     removeRoom,
+    renewRoom,
+    isHostOfRoom,
   }
 }

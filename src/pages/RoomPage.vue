@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRoom } from '@/composables/useRoom'
 import { useExpire } from '@/composables/useExpire'
@@ -8,12 +8,18 @@ import type { Topic, TopicType, TopicTemplate } from '@/types'
 import { TOPIC_COLORS, TOPIC_EMOJIS } from '@/types'
 import TopicCard from '@/components/TopicCard.vue'
 import MemberAvatar from '@/components/MemberAvatar.vue'
-import { copyToClipboard, getDaysRemaining } from '@/utils/helpers'
+import { copyToClipboard, getDaysRemaining, formatDate } from '@/utils/helpers'
 
 const route = useRoute()
 const router = useRouter()
-const { loadRoom, currentRoom, addTopic, removeTopic, startGame, error, loadRooms } = useRoom()
-const { isRoomExpired, getExpirationWarning } = useExpire()
+const { 
+  loadRoom, currentRoom, addTopic, removeTopic, startGame, error, loadRooms,
+  renewRoom, isCurrentUserHost, renewalSuccess, renewalInfo
+} = useRoom()
+const { 
+  isRoomExpired, getExpirationWarning, shouldShowRenewal, 
+  getRenewalMessage, dismissRenewalMessage 
+} = useExpire()
 
 const topicContent = ref('')
 const selectedType = ref<TopicType>('trouble')
@@ -40,6 +46,47 @@ const canStartGame = computed(() =>
 const expirationWarning = computed(() => 
   currentRoom.value ? getExpirationWarning(currentRoom.value.expiresAt) : null
 )
+
+const showRenewalBanner = computed(() => {
+  if (!currentRoom.value) return false
+  return shouldShowRenewal(currentRoom.value.expiresAt) && isCurrentUserHost.value
+})
+
+const renewalNotice = computed(() => {
+  if (!currentRoom.value) return null
+  return getRenewalMessage(currentRoom.value.id)
+})
+
+const newExpiryDate = computed(() => {
+  if (!currentRoom.value) return ''
+  const now = new Date()
+  const currentExpiry = new Date(currentRoom.value.expiresAt)
+  const newBaseDate = currentExpiry > now ? currentExpiry : now
+  const newExpiresAt = new Date(newBaseDate)
+  newExpiresAt.setDate(newExpiresAt.getDate() + 7)
+  return formatDate(newExpiresAt.toISOString())
+})
+
+const handleRenew = () => {
+  if (!currentRoom.value) return
+  if (confirm(`确定要续期 7 天吗？\n续期后房间将保留至 ${newExpiryDate.value}`)) {
+    renewRoom(currentRoom.value.id)
+  }
+}
+
+const handleDismissNotice = () => {
+  if (!currentRoom.value) return
+  dismissRenewalMessage(currentRoom.value.id)
+}
+
+watch(renewalSuccess, (newVal) => {
+  if (newVal && renewalInfo.value) {
+    loadRooms()
+    if (currentRoom.value) {
+      loadRoom(currentRoom.value.id)
+    }
+  }
+})
 
 onMounted(() => {
   loadRooms()
@@ -150,6 +197,53 @@ const goToGame = () => {
         </button>
       </div>
 
+      <div 
+        v-if="showRenewalBanner"
+        class="bg-gradient-to-r from-orange-500 to-pink-500 rounded-3xl p-5 shadow-lg mb-6 text-white"
+      >
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <span class="text-4xl">⏰</span>
+            <div>
+              <h3 class="font-bold text-lg mb-1">房间即将过期</h3>
+              <p class="text-white/90 text-sm">
+                {{ expirationWarning }}，续期后将继续保留 7 天，至 {{ newExpiryDate }}
+              </p>
+            </div>
+          </div>
+          <button 
+            class="px-6 py-3 bg-white text-purple-600 rounded-xl font-bold hover:bg-gray-100 transition-colors flex items-center justify-center gap-2 shadow-lg flex-shrink-0"
+            @click="handleRenew"
+          >
+            <span class="text-xl">🔄</span>
+            一键续期 7 天
+          </button>
+        </div>
+      </div>
+
+      <div 
+        v-if="renewalNotice"
+        class="bg-gradient-to-r from-green-500 to-teal-500 rounded-3xl p-5 shadow-lg mb-6 text-white"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <span class="text-4xl">✨</span>
+            <div>
+              <h3 class="font-bold text-lg mb-1">房主已续期</h3>
+              <p class="text-white/90 text-sm">
+                「{{ renewalNotice.roomName }}」已续期，新的过期时间为 {{ renewalNotice.newExpiry }}
+              </p>
+            </div>
+          </div>
+          <button 
+            class="text-white/80 hover:text-white transition-colors p-1"
+            @click="handleDismissNotice"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
       <div class="bg-white rounded-3xl p-6 shadow-lg mb-6">
         <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-6">
           <div>
@@ -179,6 +273,15 @@ const goToGame = () => {
               >
                 ⏰ {{ expirationWarning }}
               </span>
+
+              <button
+                v-if="showRenewalBanner"
+                class="text-xs px-3 py-1 bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-full font-medium hover:opacity-90 transition-opacity flex items-center gap-1"
+                @click="handleRenew"
+              >
+                <span>🔄</span>
+                续期
+              </button>
             </div>
           </div>
           
@@ -388,6 +491,16 @@ const goToGame = () => {
     >
       <span>✓</span>
       <span>邀请码已复制</span>
+    </div>
+
+    <div 
+      v-if="renewalSuccess && renewalInfo"
+      class="fixed top-8 left-1/2 transform -translate-x-1/2 bg-gradient-to-r from-green-500 to-teal-500 text-white px-6 py-4 rounded-full shadow-lg z-50 flex items-center gap-2 animate-bounce"
+    >
+      <span class="text-xl">✨</span>
+      <span class="font-medium">
+        续期成功！「{{ renewalInfo.roomName }}」将保留至 {{ renewalInfo.newExpiry }}
+      </span>
     </div>
   </div>
 </template>

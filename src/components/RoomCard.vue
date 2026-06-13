@@ -1,17 +1,28 @@
 <script setup lang="ts">
 import type { Room } from '@/types'
 import { useExpire } from '@/composables/useExpire'
+import { useRoom } from '@/composables/useRoom'
 import { getDaysRemaining, formatDate } from '@/utils/helpers'
 
-defineProps<{
+const props = defineProps<{
   room: Room
 }>()
 
 const emit = defineEmits<{
   (e: 'click'): void
+  (e: 'renew'): void
 }>()
 
-const { getExpirationWarning } = useExpire()
+const { getExpirationWarning, shouldShowRenewal } = useExpire()
+const { isHostOfRoom, renewRoom } = useRoom()
+
+const handleRenew = (e: Event) => {
+  e.stopPropagation()
+  if (confirm('确定要续期 7 天吗？')) {
+    renewRoom(props.room.id)
+    emit('renew')
+  }
+}
 
 const statusText = (status: Room['status']) => {
   switch (status) {
@@ -75,16 +86,26 @@ const statusColor = (status: Room['status']) => {
       v-if="getExpirationWarning(room.expiresAt)"
       class="mt-3 pt-3 border-t border-gray-100"
     >
-      <span 
-        class="text-xs px-2 py-1 rounded-full"
-        :class="{
-          'bg-red-100 text-red-600': getDaysRemaining(room.expiresAt) <= 1,
-          'bg-orange-100 text-orange-600': getDaysRemaining(room.expiresAt) > 1 && getDaysRemaining(room.expiresAt) <= 3,
-          'bg-yellow-100 text-yellow-600': getDaysRemaining(room.expiresAt) > 3
-        }"
-      >
-        {{ getExpirationWarning(room.expiresAt) }}
-      </span>
+      <div class="flex items-center justify-between gap-2">
+        <span 
+          class="text-xs px-2 py-1 rounded-full flex-shrink-0"
+          :class="{
+            'bg-red-100 text-red-600': getDaysRemaining(room.expiresAt) <= 1,
+            'bg-orange-100 text-orange-600': getDaysRemaining(room.expiresAt) > 1 && getDaysRemaining(room.expiresAt) <= 3,
+            'bg-yellow-100 text-yellow-600': getDaysRemaining(room.expiresAt) > 3
+          }"
+        >
+          ⏰ {{ getExpirationWarning(room.expiresAt) }}
+        </span>
+        <button
+          v-if="shouldShowRenewal(room.expiresAt) && isHostOfRoom(room)"
+          class="text-xs px-3 py-1 bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-full font-medium hover:opacity-90 transition-opacity flex-shrink-0 flex items-center gap-1"
+          @click="handleRenew"
+        >
+          <span>🔄</span>
+          一键续期
+        </button>
+      </div>
     </div>
     
     <div class="mt-4 -space-x-2 flex">
